@@ -106,15 +106,63 @@
         import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
         import { getFirestore, doc, getDoc, setDoc, updateDoc, onSnapshot, deleteField } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
-        // --- Firebase Setup ---
-        const appId = typeof __app_id !== 'undefined' ? __app_id : 'zombie-apocalypse-dev';
-        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {
-            // Add fallback config for local dev if needed, otherwise it relies on the immersive environment
+        // --- Utility Functions & UI Setup (Moved up to catch early errors) ---
+        const ui = {
+            loading: document.getElementById('screenLoading'),
+            menu: document.getElementById('screenMainMenu'),
+            lobby: document.getElementById('screenLobby'),
+            gameOver: document.getElementById('screenGameOver'),
+            hud: document.getElementById('hud'),
+            errorModal: document.getElementById('errorModal'),
+            errorText: document.getElementById('errorText'),
+            playerName: document.getElementById('playerName'),
+            createPin: document.getElementById('createPin'),
+            joinPin: document.getElementById('joinPin'),
+            lobbyPin: document.getElementById('lobbyPin'),
+            playerList: document.getElementById('playerList'),
+            playerCount: document.getElementById('playerCount'),
+            hudPin: document.getElementById('hudPin'),
+            hudPlayers: document.getElementById('hudPlayers'),
+            hudScore: document.getElementById('hudScore'),
+            finalScore: document.getElementById('finalScore'),
+            btnStart: document.getElementById('btnStartGame')
         };
 
-        const app = initializeApp(firebaseConfig);
-        const auth = getAuth(app);
-        const db = getFirestore(app);
+        function showError(msg) {
+            ui.errorText.innerText = msg;
+            ui.errorModal.classList.remove('hidden');
+        }
+        document.getElementById('btnCloseError').addEventListener('click', () => ui.errorModal.classList.add('hidden'));
+
+        function switchScreen(screenId) {
+            ['loading', 'menu', 'lobby', 'gameOver'].forEach(s => ui[s].classList.add('hidden'));
+            if(screenId !== 'playing') ui[screenId].classList.remove('hidden');
+            ui.hud.style.display = screenId === 'playing' ? 'flex' : 'none';
+            document.getElementById('uiContainer').style.pointerEvents = screenId === 'playing' ? 'none' : 'auto';
+            gameState = screenId;
+        }
+
+        // --- Firebase Setup ---
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'zombie-apocalypse-dev';
+        let app, auth, db;
+        
+        try {
+            let config = null;
+            if (typeof __firebase_config !== 'undefined') {
+                config = typeof __firebase_config === 'string' ? JSON.parse(__firebase_config) : __firebase_config;
+            }
+            
+            if (!config || Object.keys(config).length === 0) {
+                throw new Error("서버 설정이 비어있습니다. 정상적인 환경에서 실행해주세요.");
+            }
+            
+            app = initializeApp(config);
+            auth = getAuth(app);
+            db = getFirestore(app);
+        } catch (error) {
+            console.error("Firebase Init Error:", error);
+            ui.loading.innerHTML = `<h2 class="text-xl font-bold mb-4 text-red-500">초기화 실패</h2><p class="text-gray-400 text-sm break-words">${error.message}</p>`;
+        }
 
         // --- Global State ---
         let currentUser = null;
@@ -154,43 +202,6 @@
         let lastSyncTime = 0;
         let hostZombieTimer = 0;
 
-        // --- UI Elements ---
-        const ui = {
-            loading: document.getElementById('screenLoading'),
-            menu: document.getElementById('screenMainMenu'),
-            lobby: document.getElementById('screenLobby'),
-            gameOver: document.getElementById('screenGameOver'),
-            hud: document.getElementById('hud'),
-            errorModal: document.getElementById('errorModal'),
-            errorText: document.getElementById('errorText'),
-            playerName: document.getElementById('playerName'),
-            createPin: document.getElementById('createPin'),
-            joinPin: document.getElementById('joinPin'),
-            lobbyPin: document.getElementById('lobbyPin'),
-            playerList: document.getElementById('playerList'),
-            playerCount: document.getElementById('playerCount'),
-            hudPin: document.getElementById('hudPin'),
-            hudPlayers: document.getElementById('hudPlayers'),
-            hudScore: document.getElementById('hudScore'),
-            finalScore: document.getElementById('finalScore'),
-            btnStart: document.getElementById('btnStartGame')
-        };
-
-        // --- Utility Functions ---
-        function showError(msg) {
-            ui.errorText.innerText = msg;
-            ui.errorModal.classList.remove('hidden');
-        }
-        document.getElementById('btnCloseError').addEventListener('click', () => ui.errorModal.classList.add('hidden'));
-
-        function switchScreen(screenId) {
-            ['loading', 'menu', 'lobby', 'gameOver'].forEach(s => ui[s].classList.add('hidden'));
-            if(screenId !== 'playing') ui[screenId].classList.remove('hidden');
-            ui.hud.style.display = screenId === 'playing' ? 'flex' : 'none';
-            document.getElementById('uiContainer').style.pointerEvents = screenId === 'playing' ? 'none' : 'auto';
-            gameState = screenId;
-        }
-
         function resizeCanvas() {
             width = window.innerWidth;
             height = window.innerHeight;
@@ -206,6 +217,7 @@
 
         // --- Authentication ---
         async function initApp() {
+            if (!auth || !db) return; // Stop if DB init failed
             try {
                 if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
                     await signInWithCustomToken(auth, __initial_auth_token);
@@ -225,7 +237,7 @@
                 requestAnimationFrame(gameLoop);
             } catch (error) {
                 console.error("Auth Error:", error);
-                showError("인증에 실패했습니다. 다시 시도해주세요.");
+                ui.loading.innerHTML = `<h2 class="text-xl font-bold mb-4 text-red-500">인증 실패</h2><p class="text-gray-400 text-sm break-words">${error.message}</p>`;
             }
         }
 
