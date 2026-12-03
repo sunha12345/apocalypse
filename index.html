@@ -1,0 +1,901 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>좀비 아포칼립스 - 멀티플레이어</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #111; color: white; font-family: 'Inter', sans-serif; user-select: none; }
+        canvas { display: block; width: 100vw; height: 100vh; }
+        .ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+        .interactive { pointer-events: auto; }
+        .glass-panel { background: rgba(30, 30, 30, 0.8); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.1); border-radius: 16px; padding: 2rem; box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5); }
+        input { background: rgba(0,0,0,0.5); border: 1px solid rgba(255,255,255,0.2); color: white; border-radius: 8px; padding: 0.75rem 1rem; width: 100%; margin-bottom: 1rem; outline: none; transition: border-color 0.2s; text-align: center; font-size: 1.25rem; letter-spacing: 2px;}
+        input:focus { border-color: #ef4444; }
+        button { background: #ef4444; color: white; font-weight: bold; border-radius: 8px; padding: 0.75rem 1.5rem; width: 100%; transition: all 0.2s; text-transform: uppercase; letter-spacing: 1px; cursor: pointer;}
+        button:hover { background: #dc2626; transform: translateY(-2px); }
+        button:active { transform: translateY(0); }
+        button.secondary { background: transparent; border: 1px solid #ef4444; color: #ef4444; margin-top: 0.5rem; }
+        button.secondary:hover { background: rgba(239, 68, 68, 0.1); }
+        
+        #hud { position: absolute; top: 0; left: 0; width: 100%; padding: 1rem; display: none; justify-content: space-between; pointer-events: none; }
+        .hud-box { background: rgba(0,0,0,0.6); padding: 0.5rem 1rem; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); font-weight: bold;}
+    </style>
+</head>
+<body>
+
+    <!-- Game Canvas -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- In-Game HUD -->
+    <div id="hud" class="ui-layer">
+        <div class="flex justify-between w-full">
+            <div class="hud-box text-red-400">PIN: <span id="hudPin" class="text-white">---</span></div>
+            <div class="hud-box text-green-400">생존자: <span id="hudPlayers" class="text-white">0</span></div>
+            <div class="hud-box text-yellow-400">점수: <span id="hudScore" class="text-white">0</span></div>
+        </div>
+    </div>
+
+    <!-- Menus -->
+    <div id="uiContainer" class="ui-layer interactive">
+        
+        <!-- Loading -->
+        <div id="screenLoading" class="glass-panel text-center w-80">
+            <h2 class="text-2xl font-bold mb-4 animate-pulse text-red-500">서버 연결 중...</h2>
+            <p class="text-gray-400 text-sm">잠시만 기다려주세요</p>
+        </div>
+
+        <!-- Main Menu -->
+        <div id="screenMainMenu" class="glass-panel text-center w-96 hidden">
+            <h1 class="text-4xl font-black mb-2 text-red-500 tracking-tighter">ZOMBIE<br/>APOCALYPSE</h1>
+            <p class="text-gray-400 mb-6 text-sm">멀티플레이어 웹 슈터</p>
+            
+            <input type="text" id="playerName" placeholder="닉네임 입력" maxlength="10">
+            <input type="text" id="createPin" placeholder="생성할 방 핀 번호 (예: 123456)" maxlength="6">
+            
+            <button id="btnCreateRoom" class="mb-3 shadow-lg shadow-red-500/30">방 만들기 (호스트)</button>
+            <div class="flex items-center gap-2 mb-3">
+                <hr class="flex-grow border-gray-600"><span class="text-gray-500 text-sm">또는</span><hr class="flex-grow border-gray-600">
+            </div>
+            <input type="text" id="joinPin" placeholder="6자리 PIN 번호" maxlength="6">
+            <button id="btnJoinRoom" class="secondary">방 참가하기</button>
+        </div>
+
+        <!-- Lobby -->
+        <div id="screenLobby" class="glass-panel text-center w-96 hidden">
+            <h2 class="text-2xl font-bold mb-2">대기실</h2>
+            <div class="bg-black/50 p-4 rounded-lg mb-4 border border-gray-700">
+                <p class="text-gray-400 text-sm mb-1">방 PIN 번호</p>
+                <p id="lobbyPin" class="text-4xl font-mono font-bold text-red-500 tracking-widest">------</p>
+            </div>
+            
+            <div class="text-left mb-6">
+                <h3 class="text-sm font-bold text-gray-400 mb-2 border-b border-gray-700 pb-1">접속한 플레이어 (<span id="playerCount">1</span>명)</h3>
+                <ul id="playerList" class="max-h-40 overflow-y-auto space-y-1 text-sm">
+                    <!-- Players will be listed here -->
+                </ul>
+            </div>
+
+            <button id="btnStartGame" class="hidden shadow-lg shadow-red-500/30 mb-2">게임 시작</button>
+            <button id="btnLeaveRoom" class="secondary">나가기</button>
+        </div>
+
+        <!-- Game Over -->
+        <div id="screenGameOver" class="glass-panel text-center w-96 hidden">
+            <h2 class="text-4xl font-black text-red-600 mb-2">GAME OVER</h2>
+            <p class="text-gray-300 mb-6">모두가 좀비의 밥이 되었습니다.</p>
+            <div class="bg-black/50 p-4 rounded-lg mb-6 border border-gray-700">
+                <p class="text-gray-400 text-sm mb-1">최종 점수</p>
+                <p id="finalScore" class="text-4xl font-bold text-yellow-400">0</p>
+            </div>
+            <button id="btnReturnMenu" class="shadow-lg shadow-red-500/30">메인 메뉴로</button>
+        </div>
+
+        <!-- Error Modal -->
+        <div id="errorModal" class="glass-panel text-center w-80 hidden absolute z-50">
+            <h3 class="text-xl font-bold text-red-500 mb-2">알림</h3>
+            <p id="errorText" class="text-gray-300 mb-4">에러 메시지</p>
+            <button id="btnCloseError">확인</button>
+        </div>
+    </div>
+
+    <!-- Firebase Scripts -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, setDoc, updateDoc, onSnapshot, deleteField } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // --- Firebase Setup ---
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'zombie-apocalypse-dev';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {
+            // Add fallback config for local dev if needed, otherwise it relies on the immersive environment
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        // --- Global State ---
+        let currentUser = null;
+        let currentRoomPin = null;
+        let isHost = false;
+        let unsubscribeRoom = null;
+        let gameState = 'loading'; // loading, menu, lobby, playing, gameover
+        
+        let localName = `생존자_${Math.floor(Math.random()*9000)+1000}`;
+        let teamScore = 0;
+
+        // Sync Buffer to minimize Firestore writes
+        let pendingUpdates = {};
+        let syncInterval = null;
+
+        // --- Game Engine Variables ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        let width, height;
+        
+        const MAP_SIZE = 2000;
+        const camera = { x: 0, y: 0 };
+        
+        // Input state
+        const keys = { w: false, a: false, s: false, d: false };
+        const mouse = { x: 0, y: 0, worldX: 0, worldY: 0, isDown: false };
+        
+        // Entities
+        let players = {};
+        let zombies = {};
+        let bullets = [];
+        let localPlayerId = null;
+
+        // Timers
+        let lastTime = performance.now();
+        let lastShootTime = 0;
+        let lastSyncTime = 0;
+        let hostZombieTimer = 0;
+
+        // --- UI Elements ---
+        const ui = {
+            loading: document.getElementById('screenLoading'),
+            menu: document.getElementById('screenMainMenu'),
+            lobby: document.getElementById('screenLobby'),
+            gameOver: document.getElementById('screenGameOver'),
+            hud: document.getElementById('hud'),
+            errorModal: document.getElementById('errorModal'),
+            errorText: document.getElementById('errorText'),
+            playerName: document.getElementById('playerName'),
+            createPin: document.getElementById('createPin'),
+            joinPin: document.getElementById('joinPin'),
+            lobbyPin: document.getElementById('lobbyPin'),
+            playerList: document.getElementById('playerList'),
+            playerCount: document.getElementById('playerCount'),
+            hudPin: document.getElementById('hudPin'),
+            hudPlayers: document.getElementById('hudPlayers'),
+            hudScore: document.getElementById('hudScore'),
+            finalScore: document.getElementById('finalScore'),
+            btnStart: document.getElementById('btnStartGame')
+        };
+
+        // --- Utility Functions ---
+        function showError(msg) {
+            ui.errorText.innerText = msg;
+            ui.errorModal.classList.remove('hidden');
+        }
+        document.getElementById('btnCloseError').addEventListener('click', () => ui.errorModal.classList.add('hidden'));
+
+        function switchScreen(screenId) {
+            ['loading', 'menu', 'lobby', 'gameOver'].forEach(s => ui[s].classList.add('hidden'));
+            if(screenId !== 'playing') ui[screenId].classList.remove('hidden');
+            ui.hud.style.display = screenId === 'playing' ? 'flex' : 'none';
+            document.getElementById('uiContainer').style.pointerEvents = screenId === 'playing' ? 'none' : 'auto';
+            gameState = screenId;
+        }
+
+        function resizeCanvas() {
+            width = window.innerWidth;
+            height = window.innerHeight;
+            canvas.width = width;
+            canvas.height = height;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        function queueUpdate(key, value) {
+            pendingUpdates[key] = value;
+        }
+
+        // --- Authentication ---
+        async function initApp() {
+            try {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+                currentUser = auth.currentUser;
+                localPlayerId = currentUser.uid;
+                
+                ui.playerName.value = localName;
+                switchScreen('menu');
+                
+                // Start sync loop (runs every 200ms)
+                syncInterval = setInterval(flushSyncBuffer, 200);
+                
+                // Start Game Loop
+                requestAnimationFrame(gameLoop);
+            } catch (error) {
+                console.error("Auth Error:", error);
+                showError("인증에 실패했습니다. 다시 시도해주세요.");
+            }
+        }
+
+        // --- Room Management (Firestore) ---
+        function getRoomRef(pin) {
+            return doc(db, 'artifacts', appId, 'public', 'data', 'rooms', pin);
+        }
+
+        async function createRoom() {
+            if (!currentUser) return;
+            const name = ui.playerName.value.trim() || localName;
+            localName = name;
+            
+            const pin = ui.createPin.value.trim();
+            if (!pin) {
+                showError("방 생성을 위해 핀 번호를 입력해주세요.");
+                return;
+            }
+
+            currentRoomPin = pin;
+            isHost = true;
+            teamScore = 0;
+
+            const roomRef = getRoomRef(pin);
+            const initialData = {
+                hostId: currentUser.uid,
+                status: 'lobby', // lobby, playing, gameover
+                score: 0,
+                players: {
+                    [currentUser.uid]: {
+                        name: name,
+                        x: MAP_SIZE/2,
+                        y: MAP_SIZE/2,
+                        angle: 0,
+                        hp: 100,
+                        isDead: false
+                    }
+                },
+                zombies: {}
+            };
+
+            try {
+                await setDoc(roomRef, initialData);
+                joinRoom(pin); // Local join to set up listeners
+            } catch (err) {
+                console.error(err);
+                showError("방 생성 중 오류가 발생했습니다.");
+            }
+        }
+
+        async function joinRoom(pin) {
+            if (!currentUser) return;
+            const name = ui.playerName.value.trim() || localName;
+            localName = name;
+
+            const roomRef = getRoomRef(pin);
+            
+            try {
+                const snap = await getDoc(roomRef);
+                if (!snap.exists()) {
+                    showError("존재하지 않는 방입니다.");
+                    return;
+                }
+                
+                const data = snap.data();
+                if (data.status !== 'lobby' && !data.players[currentUser.uid]) {
+                    showError("이미 게임이 진행중인 방입니다.");
+                    return;
+                }
+
+                currentRoomPin = pin;
+                isHost = (data.hostId === currentUser.uid);
+
+                // Add self to room if not already in
+                if (!isHost) {
+                    await updateDoc(roomRef, {
+                        [`players.${currentUser.uid}`]: {
+                            name: name,
+                            x: MAP_SIZE/2 + (Math.random()*100 - 50),
+                            y: MAP_SIZE/2 + (Math.random()*100 - 50),
+                            angle: 0,
+                            hp: 100,
+                            isDead: false
+                        }
+                    });
+                }
+
+                // Setup listener
+                if (unsubscribeRoom) unsubscribeRoom();
+                unsubscribeRoom = onSnapshot(roomRef, handleRoomUpdate, (err) => {
+                    console.error("Listen error", err);
+                });
+
+                ui.lobbyPin.innerText = pin;
+                ui.hudPin.innerText = pin;
+                if (isHost) ui.btnStart.classList.remove('hidden');
+                
+                switchScreen('lobby');
+                
+            } catch (err) {
+                console.error(err);
+                showError("방 접속 중 오류가 발생했습니다.");
+            }
+        }
+
+        function handleRoomUpdate(snap) {
+            if (!snap.exists()) {
+                leaveRoom();
+                showError("방이 삭제되었습니다.");
+                return;
+            }
+
+            const data = snap.data();
+            
+            // Sync Players
+            if (data.players) {
+                // Update existing, add new
+                for (const uid in data.players) {
+                    if (!players[uid]) players[uid] = data.players[uid];
+                    else {
+                        // Smoothly interpolate later, but for now just snap or update target
+                        players[uid].targetX = data.players[uid].x;
+                        players[uid].targetY = data.players[uid].y;
+                        players[uid].angle = data.players[uid].angle;
+                        players[uid].hp = data.players[uid].hp;
+                        players[uid].isDead = data.players[uid].isDead;
+                        players[uid].name = data.players[uid].name;
+                        
+                        // If it's me, and I haven't initialized position
+                        if (uid === localPlayerId && !players[uid].x) {
+                            players[uid].x = data.players[uid].x;
+                            players[uid].y = data.players[uid].y;
+                        }
+                    }
+                }
+                // Remove disconnected
+                for (const uid in players) {
+                    if (!data.players[uid]) delete players[uid];
+                }
+            }
+
+            // Sync Zombies
+            if (data.zombies) {
+                for (const zId in data.zombies) {
+                    if (!zombies[zId]) zombies[zId] = data.zombies[zId];
+                    else {
+                        zombies[zId].targetX = data.zombies[zId].x;
+                        zombies[zId].targetY = data.zombies[zId].y;
+                        zombies[zId].hp = data.zombies[zId].hp;
+                        zombies[zId].targetUid = data.zombies[zId].targetUid;
+                    }
+                }
+                for (const zId in zombies) {
+                    if (!data.zombies[zId]) {
+                        // Zombie died
+                        delete zombies[zId];
+                    }
+                }
+            }
+
+            // Update Score
+            if (data.score !== undefined) {
+                teamScore = data.score;
+                ui.hudScore.innerText = teamScore;
+            }
+
+            // UI Updates based on state
+            if (gameState === 'lobby') {
+                updateLobbyUI();
+                if (data.status === 'playing') {
+                    startGameClient();
+                }
+            } else if (gameState === 'playing') {
+                updateHudUI();
+                if (data.status === 'gameover') {
+                    endGameClient();
+                }
+            }
+        }
+
+        async function flushSyncBuffer() {
+            if (!currentRoomPin || Object.keys(pendingUpdates).length === 0) return;
+            const roomRef = getRoomRef(currentRoomPin);
+            const updatesToSend = { ...pendingUpdates };
+            pendingUpdates = {}; // Clear immediately
+            
+            try {
+                await updateDoc(roomRef, updatesToSend);
+            } catch (err) {
+                console.error("Sync error, retrying...", err);
+                // Re-merge failed updates back (simple retry mechanism)
+                pendingUpdates = { ...updatesToSend, ...pendingUpdates };
+            }
+        }
+
+        function updateLobbyUI() {
+            ui.playerList.innerHTML = '';
+            let count = 0;
+            for (const uid in players) {
+                count++;
+                const li = document.createElement('li');
+                li.className = 'flex items-center justify-between p-2 rounded bg-white/5 border border-white/10';
+                li.innerHTML = `
+                    <span class="font-bold ${uid === localPlayerId ? 'text-green-400' : 'text-gray-200'}">
+                        ${players[uid].name} ${uid === localPlayerId ? '(나)' : ''}
+                    </span>
+                    ${isHost && uid === currentUser.uid ? '<span class="text-xs bg-red-500 text-white px-2 py-1 rounded">방장</span>' : ''}
+                `;
+                ui.playerList.appendChild(li);
+            }
+            ui.playerCount.innerText = count;
+        }
+
+        function updateHudUI() {
+            let aliveCount = 0;
+            for(const uid in players) {
+                if(!players[uid].isDead) aliveCount++;
+            }
+            ui.hudPlayers.innerText = aliveCount;
+        }
+
+        async function startGameHost() {
+            if (!isHost || !currentRoomPin) return;
+            const roomRef = getRoomRef(currentRoomPin);
+            
+            // Reset players HP
+            const updates = { status: 'playing', score: 0 };
+            for(const uid in players) {
+                updates[`players.${uid}.hp`] = 100;
+                updates[`players.${uid}.isDead`] = false;
+                updates[`players.${uid}.x`] = MAP_SIZE/2 + (Math.random()*100 - 50);
+                updates[`players.${uid}.y`] = MAP_SIZE/2 + (Math.random()*100 - 50);
+            }
+            await updateDoc(roomRef, updates);
+        }
+
+        function startGameClient() {
+            switchScreen('playing');
+            zombies = {};
+            bullets = [];
+        }
+
+        async function triggerGameOver() {
+            if(!isHost || !currentRoomPin) return;
+            const roomRef = getRoomRef(currentRoomPin);
+            await updateDoc(roomRef, { status: 'gameover' });
+        }
+
+        function endGameClient() {
+            switchScreen('gameOver');
+            ui.finalScore.innerText = teamScore;
+        }
+
+        function leaveRoom() {
+            if (unsubscribeRoom) { unsubscribeRoom(); unsubscribeRoom = null; }
+            currentRoomPin = null;
+            isHost = false;
+            players = {};
+            zombies = {};
+            switchScreen('menu');
+        }
+
+        // --- Event Listeners ---
+        document.getElementById('btnCreateRoom').addEventListener('click', createRoom);
+        document.getElementById('btnJoinRoom').addEventListener('click', () => {
+            const pin = ui.joinPin.value.trim();
+            if (pin.length === 6) joinRoom(pin);
+            else showError("6자리 PIN 번호를 입력하세요.");
+        });
+        document.getElementById('btnStartGame').addEventListener('click', startGameHost);
+        document.getElementById('btnLeaveRoom').addEventListener('click', leaveRoom);
+        document.getElementById('btnReturnMenu').addEventListener('click', leaveRoom);
+
+        // Input Listeners
+        window.addEventListener('keydown', (e) => {
+            const key = e.key.toLowerCase();
+            if (keys.hasOwnProperty(key)) keys[key] = true;
+        });
+        window.addEventListener('keyup', (e) => {
+            const key = e.key.toLowerCase();
+            if (keys.hasOwnProperty(key)) keys[key] = false;
+        });
+        
+        canvas.addEventListener('mousemove', (e) => {
+            mouse.x = e.clientX;
+            mouse.y = e.clientY;
+        });
+        canvas.addEventListener('mousedown', (e) => {
+            if (gameState === 'playing' && e.button === 0) mouse.isDown = true;
+        });
+        canvas.addEventListener('mouseup', (e) => {
+            if (e.button === 0) mouse.isDown = false;
+        });
+
+        // --- Game Logic ---
+        
+        function spawnZombie() {
+            if (!isHost) return;
+            const zId = 'z_' + Math.random().toString(36).substr(2, 9);
+            
+            // Spawn at edges
+            let zx = Math.random() * MAP_SIZE;
+            let zy = Math.random() * MAP_SIZE;
+            if (Math.random() < 0.5) {
+                zx = Math.random() < 0.5 ? 0 : MAP_SIZE;
+            } else {
+                zy = Math.random() < 0.5 ? 0 : MAP_SIZE;
+            }
+
+            queueUpdate(`zombies.${zId}`, {
+                x: zx, y: zy, targetUid: null, hp: 50, speed: Math.random()*1.5 + 1
+            });
+        }
+
+        function hostZombieLogic(dt) {
+            if (!isHost || gameState !== 'playing') return;
+            
+            hostZombieTimer += dt;
+            
+            // Spawn logic (increase difficulty over time/score)
+            const maxZombies = Math.min(50, 10 + Math.floor(teamScore / 100));
+            const spawnInterval = Math.max(500, 2000 - teamScore * 2); 
+            
+            if (hostZombieTimer > spawnInterval) {
+                if (Object.keys(zombies).length < maxZombies) {
+                    spawnZombie();
+                }
+                hostZombieTimer = 0;
+            }
+
+            // Find targets and sync actual positions occasionally
+            let allDead = true;
+            for (const uid in players) {
+                if (!players[uid].isDead) allDead = false;
+            }
+            
+            if (allDead && Object.keys(players).length > 0) {
+                triggerGameOver();
+                return;
+            }
+
+            // Sync host's computed zombie positions every 1 second to correct drift
+            const needsPositionSync = Math.random() < (dt / 1000); 
+
+            for (const zId in zombies) {
+                const z = zombies[zId];
+                if (z.hp <= 0) {
+                    queueUpdate(`zombies.${zId}`, deleteField());
+                    queueUpdate('score', teamScore + 10);
+                    continue;
+                }
+
+                // Find nearest alive player
+                let nearestPlayer = null;
+                let minDist = Infinity;
+                for (const uid in players) {
+                    const p = players[uid];
+                    if (p.isDead) continue;
+                    const dist = Math.hypot(p.x - z.x, p.y - z.y);
+                    if (dist < minDist) {
+                        minDist = dist;
+                        nearestPlayer = uid;
+                    }
+                }
+
+                if (nearestPlayer) {
+                    // Tell clients who this zombie is targeting
+                    if (z.targetUid !== nearestPlayer) {
+                        z.targetUid = nearestPlayer;
+                        queueUpdate(`zombies.${zId}.targetUid`, nearestPlayer);
+                    }
+
+                    // Check collision with player
+                    if (minDist < 30) {
+                        // Damage player
+                        const newHp = Math.max(0, players[nearestPlayer].hp - 10);
+                        queueUpdate(`players.${nearestPlayer}.hp`, newHp);
+                        if (newHp <= 0) {
+                            queueUpdate(`players.${nearestPlayer}.isDead`, true);
+                        }
+                    }
+                }
+                
+                if (needsPositionSync) {
+                   queueUpdate(`zombies.${zId}.x`, z.x);
+                   queueUpdate(`zombies.${zId}.y`, z.y);
+                }
+            }
+        }
+
+        function updateClientPhysics(dt) {
+            const myPlayer = players[localPlayerId];
+            if (!myPlayer) return;
+
+            // Player Movement
+            if (!myPlayer.isDead) {
+                let dx = 0, dy = 0;
+                const speed = 250 * (dt / 1000); // 250 pixels per sec
+                if (keys.w) dy -= speed;
+                if (keys.s) dy += speed;
+                if (keys.a) dx -= speed;
+                if (keys.d) dx += speed;
+
+                if (dx !== 0 && dy !== 0) {
+                    const length = Math.hypot(dx, dy);
+                    dx = (dx / length) * speed;
+                    dy = (dy / length) * speed;
+                }
+
+                myPlayer.x += dx;
+                myPlayer.y += dy;
+
+                // Clamp to map
+                myPlayer.x = Math.max(20, Math.min(MAP_SIZE - 20, myPlayer.x));
+                myPlayer.y = Math.max(20, Math.min(MAP_SIZE - 20, myPlayer.y));
+
+                // Calculate angle to mouse
+                mouse.worldX = mouse.x - width/2 + camera.x;
+                mouse.worldY = mouse.y - height/2 + camera.y;
+                myPlayer.angle = Math.atan2(mouse.worldY - myPlayer.y, mouse.worldX - myPlayer.x);
+
+                // Send position updates frequently
+                if (dx !== 0 || dy !== 0 || mouse.isDown) {
+                    queueUpdate(`players.${localPlayerId}.x`, myPlayer.x);
+                    queueUpdate(`players.${localPlayerId}.y`, myPlayer.y);
+                    queueUpdate(`players.${localPlayerId}.angle`, myPlayer.angle);
+                }
+
+                // Shooting
+                if (mouse.isDown && performance.now() - lastShootTime > 150) {
+                    bullets.push({
+                        x: myPlayer.x, y: myPlayer.y,
+                        vx: Math.cos(myPlayer.angle) * 800,
+                        vy: Math.sin(myPlayer.angle) * 800,
+                        owner: localPlayerId,
+                        life: 1.5 // seconds
+                    });
+                    lastShootTime = performance.now();
+                }
+            }
+
+            // Interpolate other players
+            for (const uid in players) {
+                if (uid === localPlayerId) continue;
+                const p = players[uid];
+                if (p.targetX !== undefined) {
+                    p.x += (p.targetX - p.x) * 10 * (dt/1000);
+                    p.y += (p.targetY - p.y) * 10 * (dt/1000);
+                }
+            }
+
+            // Update Bullets & Collisions
+            for (let i = bullets.length - 1; i >= 0; i--) {
+                const b = bullets[i];
+                b.x += b.vx * (dt / 1000);
+                b.y += b.vy * (dt / 1000);
+                b.life -= dt / 1000;
+
+                let hit = false;
+                // Check zombie hits
+                for (const zId in zombies) {
+                    const z = zombies[zId];
+                    if (Math.hypot(z.x - b.x, z.y - b.y) < 25) {
+                        hit = true;
+                        if (b.owner === localPlayerId) {
+                            // Local player takes authority over their bullet hits
+                            const currentHp = z.hp || 50;
+                            const newHp = currentHp - 25;
+                            z.hp = newHp; // predict locally
+                            queueUpdate(`zombies.${zId}.hp`, newHp);
+                        }
+                        break;
+                    }
+                }
+
+                if (hit || b.life <= 0 || b.x < 0 || b.x > MAP_SIZE || b.y < 0 || b.y > MAP_SIZE) {
+                    bullets.splice(i, 1);
+                }
+            }
+
+            // Update Zombies (Client side prediction based on target)
+            for (const zId in zombies) {
+                const z = zombies[zId];
+                if (z.targetUid && players[z.targetUid]) {
+                    const target = players[z.targetUid];
+                    const angle = Math.atan2(target.y - z.y, target.x - z.x);
+                    const speed = (z.speed || 1.5) * 60; // adjust to dt
+                    
+                    z.x += Math.cos(angle) * speed * (dt / 1000);
+                    z.y += Math.sin(angle) * speed * (dt / 1000);
+                }
+                // Soft correct to host's authoritative position if provided
+                if (z.targetX !== undefined) {
+                     // don't snap entirely, but pull towards it if drifted too far
+                     const dist = Math.hypot(z.targetX - z.x, z.targetY - z.y);
+                     if (dist > 50) {
+                         z.x += (z.targetX - z.x) * 5 * (dt/1000);
+                         z.y += (z.targetY - z.y) * 5 * (dt/1000);
+                     }
+                }
+            }
+
+            // Camera follow
+            if (myPlayer) {
+                // Smooth camera
+                const targetCamX = myPlayer.x;
+                const targetCamY = myPlayer.y;
+                camera.x += (targetCamX - camera.x) * 5 * (dt/1000);
+                camera.y += (targetCamY - camera.y) * 5 * (dt/1000);
+            }
+        }
+
+        // --- Rendering ---
+        function render() {
+            // Clear screen
+            ctx.fillStyle = '#111';
+            ctx.fillRect(0, 0, width, height);
+
+            if (gameState !== 'playing') return;
+
+            ctx.save();
+            // Apply camera
+            ctx.translate(width/2 - camera.x, height/2 - camera.y);
+
+            // Draw Ground/Grid
+            ctx.fillStyle = '#1a1a1a';
+            ctx.fillRect(0, 0, MAP_SIZE, MAP_SIZE);
+            
+            ctx.strokeStyle = '#222';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            for(let i=0; i<=MAP_SIZE; i+=100) {
+                ctx.moveTo(i, 0); ctx.lineTo(i, MAP_SIZE);
+                ctx.moveTo(0, i); ctx.lineTo(MAP_SIZE, i);
+            }
+            ctx.stroke();
+
+            // Draw Bounds
+            ctx.strokeStyle = '#ef4444';
+            ctx.lineWidth = 5;
+            ctx.strokeRect(0, 0, MAP_SIZE, MAP_SIZE);
+
+            // Draw Bullets
+            ctx.fillStyle = '#fbbf24'; // Yellow
+            bullets.forEach(b => {
+                ctx.beginPath();
+                ctx.arc(b.x, b.y, 4, 0, Math.PI*2);
+                ctx.fill();
+                // Trail
+                ctx.strokeStyle = 'rgba(251, 191, 36, 0.4)';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(b.x, b.y);
+                ctx.lineTo(b.x - b.vx*0.05, b.y - b.vy*0.05);
+                ctx.stroke();
+            });
+
+            // Draw Zombies
+            for (const zId in zombies) {
+                const z = zombies[zId];
+                ctx.save();
+                ctx.translate(z.x, z.y);
+                
+                // Body
+                ctx.fillStyle = '#22c55e'; // Green
+                ctx.shadowColor = '#16a34a';
+                ctx.shadowBlur = 10;
+                ctx.beginPath();
+                ctx.arc(0, 0, 18, 0, Math.PI*2);
+                ctx.fill();
+                
+                // HP Bar
+                ctx.shadowBlur = 0;
+                ctx.fillStyle = 'red';
+                ctx.fillRect(-15, -30, 30, 4);
+                ctx.fillStyle = '#22c55e';
+                ctx.fillRect(-15, -30, 30 * (z.hp/50), 4);
+                
+                ctx.restore();
+            }
+
+            // Draw Players
+            for (const uid in players) {
+                const p = players[uid];
+                if (p.isDead) {
+                    // Dead body
+                    ctx.fillStyle = '#4b5563';
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, 20, 0, Math.PI*2);
+                    ctx.fill();
+                    ctx.fillStyle = 'white';
+                    ctx.font = '12px Inter';
+                    ctx.textAlign = 'center';
+                    ctx.fillText("RIP", p.x, p.y + 4);
+                    continue;
+                }
+
+                ctx.save();
+                ctx.translate(p.x, p.y);
+                
+                // Rotation for body/gun
+                ctx.rotate(p.angle);
+
+                // Gun
+                ctx.fillStyle = '#9ca3af';
+                ctx.fillRect(10, -5, 25, 10);
+
+                // Body
+                ctx.fillStyle = (uid === localPlayerId) ? '#3b82f6' : '#6366f1';
+                ctx.shadowColor = (uid === localPlayerId) ? '#2563eb' : '#4f46e5';
+                ctx.shadowBlur = 15;
+                ctx.beginPath();
+                ctx.arc(0, 0, 20, 0, Math.PI*2);
+                ctx.fill();
+                ctx.shadowBlur = 0;
+                
+                ctx.restore();
+
+                // Name & HP (Unrotated)
+                ctx.fillStyle = 'white';
+                ctx.font = 'bold 12px Inter';
+                ctx.textAlign = 'center';
+                ctx.fillText(p.name, p.x, p.y - 35);
+                
+                // HP Bar
+                ctx.fillStyle = 'red';
+                ctx.fillRect(p.x - 20, p.y - 28, 40, 5);
+                ctx.fillStyle = '#3b82f6';
+                ctx.fillRect(p.x - 20, p.y - 28, 40 * (p.hp/100), 5);
+            }
+
+            // Aim cursor line for local player
+            const myPlayer = players[localPlayerId];
+            if (myPlayer && !myPlayer.isDead) {
+                ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+                ctx.lineWidth = 1;
+                ctx.setLineDash([5, 5]);
+                ctx.beginPath();
+                ctx.moveTo(myPlayer.x, myPlayer.y);
+                ctx.lineTo(mouse.worldX, mouse.worldY);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                
+                // Crosshair circle
+                ctx.strokeStyle = 'rgba(255,0,0,0.5)';
+                ctx.beginPath();
+                ctx.arc(mouse.worldX, mouse.worldY, 8, 0, Math.PI*2);
+                ctx.stroke();
+            }
+
+            ctx.restore();
+        }
+
+        // --- Main Game Loop ---
+        function gameLoop(timestamp) {
+            const dt = timestamp - lastTime;
+            lastTime = timestamp;
+
+            if (gameState === 'playing') {
+                updateClientPhysics(dt);
+                if (isHost) hostZombieLogic(dt);
+            }
+
+            render();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Start initialization
+        initApp();
+
+    </script>
+</body>
+</html>
